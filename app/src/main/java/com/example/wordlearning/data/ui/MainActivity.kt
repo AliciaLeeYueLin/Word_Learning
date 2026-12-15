@@ -1,45 +1,30 @@
-
 package com.example.wordlearning.data.ui
 
+import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.wordlearning.R
-import android.graphics.Color
-import android.widget.TextView
-import android.view.View
-import androidx.recyclerview.widget.RecyclerView
-import android.widget.LinearLayout
-import android.content.Intent
-import android.widget.Button
-import android.widget.ImageButton
-import android.widget.EditText
-import android.text.Editable
-import android.text.TextWatcher
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
-import com.example.wordlearning.data.data.WordDatabase
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import android.widget.RadioButton
-import android.widget.RadioGroup
 
 class MainActivity : AppCompatActivity() {
 
-    // Track which tab is selected
-    private val showCompletedWords = MutableStateFlow(false)
-
-    // Track search text
+    // Track current search text and sort order in Activity so tab switches keep them
     private val searchQuery = MutableStateFlow("")
-
-    // Track applied sorting option
     private val sortOrder = MutableStateFlow("date_desc")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,47 +46,31 @@ class MainActivity : AppCompatActivity() {
         val btnAddWord = findViewById<Button>(R.id.btnAddWord)
         val btnSort = findViewById<ImageButton>(R.id.btnSort)
         val searchWord = findViewById<EditText>(R.id.searchWord)
+        val tabNewWord = findViewById<TextView>(R.id.tabNewWord)
+        val tabCompletedWord = findViewById<TextView>(R.id.tabCompletedWord)
 
         btnAddWord.setOnClickListener {
             val intent = Intent(this, AddWordActivity::class.java)
             startActivity(intent)
         }
 
-        val tabNewWord = findViewById<TextView>(R.id.tabNewWord)
-        val tabCompletedWord = findViewById<TextView>(R.id.tabCompletedWord)
-
-        fun selectTab(selectedTab: TextView, unselectedTab: TextView) {
-            selectedTab.setTextColor(Color.parseColor("#2196E8"))
-            unselectedTab.setTextColor(Color.WHITE)
+        // Load default "New Word" fragment only when Activity is first created
+        if (savedInstanceState == null) {
+            openWordTab(isCompleted = false, tabNewWord = tabNewWord, tabCompletedWord = tabCompletedWord)
         }
 
         // New Words tab
         tabNewWord.setOnClickListener {
-            selectTab(tabNewWord, tabCompletedWord)
-            showCompletedWords.value = false
+            openWordTab(isCompleted = false, tabNewWord = tabNewWord, tabCompletedWord = tabCompletedWord)
         }
 
         // Completed Words tab
         tabCompletedWord.setOnClickListener {
-            selectTab(tabCompletedWord, tabNewWord)
-            showCompletedWords.value = true
+            openWordTab(isCompleted = true, tabNewWord = tabNewWord, tabCompletedWord = tabCompletedWord)
         }
 
-        val recyclerWords = findViewById<RecyclerView>(R.id.recyclerWords)
-        val emptyLayout = findViewById<LinearLayout>(R.id.emptyLayout)
-
-        // Connect RecyclerView with adapter
-        val wordAdapter = WordAdapter()
-
-        recyclerWords.layoutManager = LinearLayoutManager(this)
-        recyclerWords.adapter = wordAdapter
-
-        // Connect to Room database
-        val dao = WordDatabase.getDatabase(this).wordDao()
-
-        // SEARCH: Listen for changes in search text
+        // SEARCH: Forward changes to the active WordListFragment
         searchWord.addTextChangedListener(object : TextWatcher {
-
             override fun beforeTextChanged(
                 s: CharSequence?,
                 start: Int,
@@ -115,7 +84,9 @@ class MainActivity : AppCompatActivity() {
                 before: Int,
                 count: Int
             ) {
-                searchQuery.value = s.toString().trim()
+                val trimmed = s.toString().trim()
+                searchQuery.value = trimmed
+                currentWordFragment()?.updateSearchQuery(trimmed)
             }
 
             override fun afterTextChanged(s: Editable?) {}
@@ -125,45 +96,37 @@ class MainActivity : AppCompatActivity() {
         btnSort.setOnClickListener {
             showSortDialog()
         }
+    }
 
-        // READ, SEARCH AND SORT: Display matching words
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
+    private fun currentWordFragment(): WordListFragment? {
+        return supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? WordListFragment
+    }
 
-                combine(
-                    showCompletedWords,
-                    searchQuery,
-                    sortOrder
-                ) { isComplete, query, order ->
-                    Triple(isComplete, query, order)
-                }.flatMapLatest { (isComplete, query, order) ->
-
-                    dao.searchAndSortWords(
-                        isComplete,
-                        query,
-                        order
-                    )
-
-                }.collect { words ->
-
-                    wordAdapter.updateWords(words)
-
-                    if (words.isEmpty()) {
-                        emptyLayout.visibility = View.VISIBLE
-                        recyclerWords.visibility = View.GONE
-                    } else {
-                        emptyLayout.visibility = View.GONE
-                        recyclerWords.visibility = View.VISIBLE
-                    }
-                }
-            }
+    private fun openWordTab(
+        isCompleted: Boolean,
+        tabNewWord: TextView,
+        tabCompletedWord: TextView
+    ) {
+        if (isCompleted) {
+            tabCompletedWord.setTextColor(Color.parseColor("#2196E8"))
+            tabNewWord.setTextColor(Color.WHITE)
+        } else {
+            tabNewWord.setTextColor(Color.parseColor("#2196E8"))
+            tabCompletedWord.setTextColor(Color.WHITE)
         }
+
+        val fragment = WordListFragment.newInstance(isCompleted)
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragmentContainer, fragment)
+            .runOnCommit {
+                fragment.updateSearchQuery(searchQuery.value)
+                fragment.updateSortOrder(sortOrder.value)
+            }
+            .commit()
     }
 
     // Show sorting dialog
-
     private fun showSortDialog() {
-
         val sortOrderOptions = arrayOf(
             "Ascending",
             "Descending"
@@ -186,18 +149,15 @@ class MainActivity : AppCompatActivity() {
         val orderTitle = TextView(this)
         orderTitle.text = "Sort Order"
         orderTitle.textSize = 18f
-
         dialogLayout.addView(orderTitle)
 
         val orderRadioGroup = RadioGroup(this)
         orderRadioGroup.orientation = RadioGroup.VERTICAL
 
         sortOrderOptions.forEachIndexed { index, option ->
-
             val radioButton = RadioButton(this)
             radioButton.text = option
             radioButton.id = View.generateViewId()
-
             orderRadioGroup.addView(radioButton)
 
             if (index == selectedOrder) {
@@ -210,25 +170,21 @@ class MainActivity : AppCompatActivity() {
                 group.findViewById(checkedId)
             )
         }
-
         dialogLayout.addView(orderRadioGroup)
 
         // Second condition: Title or Date
         val sortByTitle = TextView(this)
         sortByTitle.text = "Sort By"
         sortByTitle.textSize = 18f
-
         dialogLayout.addView(sortByTitle)
 
         val sortByRadioGroup = RadioGroup(this)
         sortByRadioGroup.orientation = RadioGroup.VERTICAL
 
         sortByOptions.forEachIndexed { index, option ->
-
             val radioButton = RadioButton(this)
             radioButton.text = option
             radioButton.id = View.generateViewId()
-
             sortByRadioGroup.addView(radioButton)
 
             if (index == selectedSortBy) {
@@ -241,7 +197,6 @@ class MainActivity : AppCompatActivity() {
                 group.findViewById(checkedId)
             )
         }
-
         dialogLayout.addView(sortByRadioGroup)
 
         val dialog = AlertDialog.Builder(this)
@@ -252,11 +207,8 @@ class MainActivity : AppCompatActivity() {
             .create()
 
         dialog.setOnShowListener {
-
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener {
-
-                    // Combine both conditions
                     val selectedValue = when {
                         selectedSortBy == 0 && selectedOrder == 0 -> "title_asc"
                         selectedSortBy == 0 && selectedOrder == 1 -> "title_desc"
@@ -266,12 +218,12 @@ class MainActivity : AppCompatActivity() {
 
                     // Apply sorting only after Done
                     sortOrder.value = selectedValue
+                    currentWordFragment()?.updateSortOrder(selectedValue)
 
                     dialog.dismiss()
                 }
         }
 
         dialog.show()
-
-}
+    }
 }
